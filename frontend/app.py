@@ -2,8 +2,23 @@ import streamlit as st
 import requests
 import json
 import os
+import time
 
 API_URL = os.environ.get("API_URL", "http://localhost:8000")
+
+def _request_with_retry(method, url, max_retries=3, backoff=1.0, **kwargs):
+    """Make an HTTP request with retry logic and exponential backoff."""
+    last_exception = None
+    for attempt in range(max_retries):
+        try:
+            response = requests.request(method, url, timeout=30, **kwargs)
+            return response
+        except requests.exceptions.ConnectionError as e:
+            last_exception = e
+            if attempt < max_retries - 1:
+                wait_time = backoff * (2 ** attempt)
+                time.sleep(wait_time)
+    raise last_exception
 
 st.set_page_config(page_title="KnowledgeBase AI", layout="wide")
 
@@ -23,7 +38,7 @@ with st.sidebar:
             with st.spinner("Uploading and indexing..."):
                 files = {"file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)}
                 try:
-                    response = requests.post(f"{API_URL}/upload", files=files)
+                    response = _request_with_retry("POST", f"{API_URL}/upload", files=files)
                     if response.status_code == 200:
                         data = response.json()
                         st.success(f"Success! {data.get('chunks_added', 0)} chunks added.")
@@ -58,7 +73,7 @@ if prompt := st.chat_input("Ask a question..."):
         message_placeholder.markdown("Thinking...")
         
         try:
-            response = requests.post(f"{API_URL}/ask", json={"question": prompt})
+            response = _request_with_retry("POST", f"{API_URL}/ask", json={"question": prompt})
             if response.status_code == 200:
                 data = response.json()
                 answer = data.get("answer", "")

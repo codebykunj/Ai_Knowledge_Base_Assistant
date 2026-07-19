@@ -9,7 +9,13 @@ services:
     env_file:
       - .env
     command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
-    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   frontend:
     build: .
     container_name: kb_frontend
@@ -23,4 +29,5 @@ services:
     environment:
       - API_URL=http://backend:8000
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy

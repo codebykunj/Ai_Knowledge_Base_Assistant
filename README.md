@@ -11,7 +11,7 @@ An AI-powered RAG assistant for querying internal SOPs and documents without hal
 ## Setup Instructions
 
 1. Clone the repository.
-2. Copy `.env.example` to `.env` and add your `OPENAI_API_KEY`.
+2. Copy `.env.example` to `.env` and add your `GROQ_API_KEY`.
 3. Start the application using Docker Compose:
    ```bash
    docker-compose up --build

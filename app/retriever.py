@@ -1,6 +1,6 @@
 import os
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
+from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough
@@ -8,7 +8,7 @@ from ingestion.pipeline import get_chroma_db
 
 load_dotenv()
 
-LLM_MODEL = "gpt-4o-mini"
+LLM_MODEL = "llama3-8b-8192"  # Fast, free model on Groq
 
 from langchain_core.runnables import RunnableLambda
 
@@ -21,11 +21,11 @@ def mock_llm_func(prompt_value):
     return MockResponse("This is a mock answer based on the provided context.")
 
 def get_llm():
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key or api_key == "your_openai_api_key_here":
-        print("WARNING: OPENAI_API_KEY is missing or invalid. Using a Mock LLM.")
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key or api_key == "your_groq_api_key_here":
+        print("WARNING: GROQ_API_KEY is missing or invalid. Using a Mock LLM.")
         return RunnableLambda(mock_llm_func)
-    return ChatOpenAI(model=LLM_MODEL, temperature=0)
+    return ChatGroq(model=LLM_MODEL, temperature=0)
 
 class MockResponse:
     def __init__(self, content):

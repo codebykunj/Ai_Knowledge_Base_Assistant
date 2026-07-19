@@ -21,10 +21,9 @@ python -m ingestion.pipeline
 ```
 
 ### Updating the LLM Provider
-The system currently uses OpenAI. To switch to a different OpenAI-compatible provider (e.g., Azure or local OllaMa), update the `.env` file with the new base URL and API key:
+The system currently uses Groq. To switch to a different model or provider, update the `app/retriever.py` and the `.env` file with the respective API keys. For Groq, ensure your key is set:
 ```env
-OPENAI_API_KEY=your_key
-OPENAI_API_BASE=http://your-local-llm:port/v1
+GROQ_API_KEY=your_key
 ```
 
 ## 4. Troubleshooting

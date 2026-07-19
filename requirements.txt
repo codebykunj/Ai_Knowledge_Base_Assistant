@@ -5,11 +5,10 @@ sentence-transformers
 chromadb
 langchain
 langchain-community
-langchain-openai
 langchain-chroma
+langchain-groq
 langchain-huggingface
 langchain-text-splitters
-openai
 pypdf
 python-docx
 markdown
