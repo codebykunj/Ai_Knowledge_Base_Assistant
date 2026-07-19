@@ -8,7 +8,7 @@ from ingestion.pipeline import get_chroma_db
 
 load_dotenv()
 
-LLM_MODEL = "llama3-8b-8192"  # Fast, free model on Groq
+LLM_MODEL = "llama-3.1-8b-instant"  # Fast, free model on Groq (replaces decommissioned llama3-8b-8192)
 
 from langchain_core.runnables import RunnableLambda
 
