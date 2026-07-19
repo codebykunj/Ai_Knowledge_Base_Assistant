@@ -1,576 +1,420 @@
 import streamlit as st
 import requests
-import json
 import os
 import time
+from datetime import datetime
+import dateutil.parser
 
-API_URL = os.environ.get("API_URL", "http://localhost:8000")
-
-
-def _request_with_retry(method, url, max_retries=3, backoff=1.0, **kwargs):
-    """Make an HTTP request with retry logic and exponential backoff."""
-    last_exception = None
-    for attempt in range(max_retries):
-        try:
-            response = requests.request(method, url, timeout=30, **kwargs)
-            return response
-        except requests.exceptions.ConnectionError as e:
-            last_exception = e
-            if attempt < max_retries - 1:
-                wait_time = backoff * (2 ** attempt)
-                time.sleep(wait_time)
-    raise last_exception
-
-
-# ── Page Config ────────────────────────────────────────────────────────────
+API_URL = os.getenv("API_URL", "http://localhost:8000")
 
 st.set_page_config(
-    page_title="KnowledgeBase AI",
-    page_icon="🧠",
+    page_title="AI Knowledge Base",
+    page_icon="🤖",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="expanded"
 )
 
-# ── Custom CSS — Dark theme with teal accent ──────────────────────────────
-
+# ── Custom Slate/Graphite CSS ──────────────────────────────────────────────
 st.markdown("""
 <style>
-    /* ── Base Dark Theme ─────────────────────────────────────────────── */
+    /* ── Base App & Backgrounds (Slate/Graphite) ── */
     .stApp {
-        background-color: #0f1117;
-        color: #e0e0e0;
+        background-color: #1a1b1e; /* Charcoal Main Background */
+        color: #e2e8f0;
+    }
+    
+    /* Hide top header */
+    header { visibility: hidden !important; }
+    #MainMenu { visibility: hidden !important; }
+    footer { visibility: hidden !important; }
+
+    /* ── Sidebar (Lighter Slate) ── */
+    [data-testid="stSidebar"] {
+        background-color: #25262b;
+        border-right: 1px solid #373a40;
+    }
+    
+    /* ── Chat Messages ── */
+    .stChatMessage {
+        background-color: transparent !important;
+        border: none !important;
+        padding: 1.5rem !important;
+    }
+    [data-testid="chatAvatarIcon-user"] {
+        background-color: #3b82f6;
+    }
+    [data-testid="chatAvatarIcon-assistant"] {
+        background-color: #10b981;
     }
 
-    /* ── Sidebar ─────────────────────────────────────────────────────── */
-    section[data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #1a1d29 0%, #0f1117 100%);
-        border-right: 1px solid #2d3348;
-    }
-    section[data-testid="stSidebar"] .stMarkdown h1,
-    section[data-testid="stSidebar"] .stMarkdown h2,
-    section[data-testid="stSidebar"] .stMarkdown h3 {
-        color: #5eead4;
-    }
-
-    /* ── Header ──────────────────────────────────────────────────────── */
-    .main-header {
-        text-align: center;
-        padding: 1.5rem 0 1rem 0;
-    }
-    .main-header h1 {
-        font-size: 2rem;
-        font-weight: 700;
-        color: #f0f0f0;
-        margin-bottom: 0.25rem;
-    }
-    .main-header p {
-        color: #8b95a5;
-        font-size: 0.95rem;
-    }
-
-    /* ── Confidence Badges ───────────────────────────────────────────── */
+    /* ── Confidence Badges (Teal Accent) ── */
     .badge {
-        display: inline-block;
-        padding: 2px 10px;
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
         border-radius: 12px;
         font-size: 0.75rem;
         font-weight: 600;
-        letter-spacing: 0.5px;
-        margin-left: 8px;
-        vertical-align: middle;
+        margin-left: 10px;
+        border: 1px solid;
     }
     .badge-high {
-        background-color: rgba(16, 185, 129, 0.15);
-        color: #34d399;
-        border: 1px solid rgba(16, 185, 129, 0.3);
+        background-color: rgba(16, 185, 129, 0.1);
+        border-color: #10b981;
+        color: #10b981;
     }
     .badge-medium {
-        background-color: rgba(245, 158, 11, 0.15);
-        color: #fbbf24;
-        border: 1px solid rgba(245, 158, 11, 0.3);
+        background-color: rgba(245, 158, 11, 0.1);
+        border-color: #f59e0b;
+        color: #f59e0b;
     }
     .badge-low {
-        background-color: rgba(239, 68, 68, 0.15);
-        color: #f87171;
-        border: 1px solid rgba(239, 68, 68, 0.3);
+        background-color: rgba(239, 68, 68, 0.1);
+        border-color: #ef4444;
+        color: #ef4444;
     }
 
-    /* ── Out-of-Scope Card ───────────────────────────────────────────── */
+    /* ── Out of Scope Card ── */
     .oos-card {
-        background: rgba(239, 68, 68, 0.08);
-        border: 1px solid rgba(239, 68, 68, 0.2);
-        border-radius: 8px;
-        padding: 1rem 1.25rem;
-        margin: 0.5rem 0;
+        background-color: rgba(239, 68, 68, 0.05);
+        border-left: 4px solid #ef4444;
+        padding: 12px 16px;
+        margin-top: 10px;
+        border-radius: 0 4px 4px 0;
     }
-    .oos-card h4 {
-        color: #f87171;
-        margin: 0 0 0.5rem 0;
-        font-size: 0.9rem;
+    
+    /* ── Sidebar Buttons & Sessions ── */
+    .stButton>button {
+        width: 100%;
+        border-radius: 6px;
+        border: 1px solid #373a40;
+        background-color: #2c2e33;
+        color: #e2e8f0;
+        text-align: left;
+        padding: 8px 12px;
+        transition: all 0.2s;
     }
-    .oos-card ul {
-        margin: 0;
-        padding-left: 1.25rem;
+    .stButton>button:hover {
+        background-color: #373a40;
+        border-color: #4a4d55;
     }
-    .oos-card li {
-        color: #a0aec0;
-        font-size: 0.85rem;
-        margin-bottom: 4px;
+    /* "New Chat" specific button (Indigo accent) */
+    .new-chat-btn button {
+        background-color: #4f46e5 !important;
+        border-color: #4338ca !important;
+        color: white !important;
+        text-align: center !important;
+        font-weight: 600 !important;
     }
-
-    /* ── Stat Cards ──────────────────────────────────────────────────── */
-    .stat-card {
-        background: rgba(94, 234, 212, 0.06);
-        border: 1px solid rgba(94, 234, 212, 0.15);
-        border-radius: 8px;
-        padding: 0.75rem;
-        text-align: center;
-        margin-bottom: 0.5rem;
+    .new-chat-btn button:hover {
+        background-color: #4338ca !important;
     }
-    .stat-card .stat-value {
-        font-size: 1.5rem;
-        font-weight: 700;
-        color: #5eead4;
-    }
-    .stat-card .stat-label {
-        font-size: 0.7rem;
-        color: #8b95a5;
+    
+    /* ── Custom HTML Session Items ── */
+    .session-group-header {
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: #909296;
+        margin: 16px 0 8px 4px;
         text-transform: uppercase;
         letter-spacing: 0.5px;
     }
-
-    /* ── SOP List Items ──────────────────────────────────────────────── */
-    .sop-item {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid #2d3348;
-        border-radius: 6px;
-        padding: 0.6rem 0.8rem;
-        margin-bottom: 0.4rem;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-    }
-    .sop-item .sop-icon {
-        font-size: 1.1rem;
-    }
-    .sop-item .sop-name {
-        color: #e0e0e0;
-        font-size: 0.85rem;
-        font-weight: 500;
-    }
-    .sop-item .sop-size {
-        color: #6b7280;
-        font-size: 0.7rem;
-        margin-left: auto;
+    
+    .session-title-active {
+        font-weight: 600 !important;
+        color: #5eead4 !important; /* Teal accent for active */
     }
 
-    /* ── Feedback Buttons ────────────────────────────────────────────── */
-    .feedback-row {
-        display: flex;
-        gap: 6px;
-        margin-top: 4px;
+    /* ── Input Box (Sticky Bottom) ── */
+    [data-testid="stChatInput"] {
+        border: 1px solid #373a40;
+        background-color: #25262b;
     }
-
-    /* ── Thinking Animation ──────────────────────────────────────────── */
-    @keyframes pulse {
-        0%, 100% { opacity: 0.4; }
-        50% { opacity: 1; }
-    }
-    .thinking-dot {
-        display: inline-block;
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background-color: #5eead4;
-        margin: 0 2px;
-        animation: pulse 1.2s infinite;
-    }
-    .thinking-dot:nth-child(2) { animation-delay: 0.2s; }
-    .thinking-dot:nth-child(3) { animation-delay: 0.4s; }
-
-    /* ── Divider ─────────────────────────────────────────────────────── */
-    .sidebar-divider {
-        border: none;
-        border-top: 1px solid #2d3348;
-        margin: 1rem 0;
-    }
-
-    /* ── Hide default Streamlit branding ─────────────────────────────── */
-    #MainMenu {visibility: hidden;}
-    footer {visibility: hidden;}
-    header {visibility: hidden;}
 </style>
 """, unsafe_allow_html=True)
 
 
-# ── Helper Functions ───────────────────────────────────────────────────────
+# ── API Wrappers ──────────────────────────────────────────────────────────
 
-def get_confidence_badge(confidence: str) -> str:
-    """Return an HTML badge for the confidence level."""
-    css_class = {
-        "HIGH": "badge-high",
-        "MEDIUM": "badge-medium",
-        "LOW": "badge-low",
-    }.get(confidence, "badge-low")
-    emoji = {"HIGH": "🟢", "MEDIUM": "🟡", "LOW": "🔴"}.get(confidence, "🔴")
-    return f'<span class="badge {css_class}">{emoji} {confidence}</span>'
+def get_sessions():
+    try:
+        r = requests.get(f"{API_URL}/sessions", timeout=5)
+        return r.json() if r.status_code == 200 else []
+    except Exception:
+        return []
 
+def create_session(first_msg: str):
+    try:
+        r = requests.post(f"{API_URL}/sessions", json={"first_message": first_msg}, timeout=5)
+        if r.status_code == 200:
+            return r.json()["id"]
+    except Exception:
+        pass
+    return None
 
-def get_file_icon(file_type: str) -> str:
-    """Return an emoji icon based on file type."""
-    icons = {"md": "📝", "pdf": "📄", "docx": "📋", "txt": "📃"}
-    return icons.get(file_type, "📁")
+def load_session_history(session_id: int):
+    try:
+        r = requests.get(f"{API_URL}/sessions/{session_id}", timeout=5)
+        return r.json() if r.status_code == 200 else []
+    except Exception:
+        return []
 
-
-def format_bytes(size: int) -> str:
-    """Human-readable file size."""
-    if size < 1024:
-        return f"{size} B"
-    elif size < 1024 * 1024:
-        return f"{size / 1024:.1f} KB"
-    return f"{size / (1024 * 1024):.1f} MB"
-
+def send_message(session_id: int, question: str):
+    r = requests.post(
+        f"{API_URL}/ask",
+        json={"session_id": session_id, "question": question},
+        timeout=60
+    )
+    if r.status_code == 200:
+        return r.json()
+    return None
 
 def send_feedback(question: str, answer: str, rating: str, query_id: int):
-    """Send feedback to the backend."""
     try:
-        _request_with_retry(
-            "POST", f"{API_URL}/feedback",
-            json={
-                "question": question,
-                "answer": answer,
-                "rating": rating,
-                "query_id": query_id,
-            }
+        requests.post(
+            f"{API_URL}/feedback",
+            json={"question": question, "answer": answer, "rating": rating, "query_id": query_id},
+            timeout=5
         )
-    except Exception:
-        pass  # Non-critical; don't break UX for feedback failures
+    except:
+        pass
 
-
-# ── Main Header ────────────────────────────────────────────────────────────
-
-st.markdown("""
-<div class="main-header">
-    <h1>🧠 KnowledgeBase AI</h1>
-    <p>Ask questions about internal SOPs and documents — powered by AI with confidence scoring</p>
-</div>
-""", unsafe_allow_html=True)
-
-
-# ── Sidebar ────────────────────────────────────────────────────────────────
-
-with st.sidebar:
-    # ── Document Upload ──────────────────────────────────────────────────
-    st.markdown("### 📤 Upload Document")
-    uploaded_file = st.file_uploader(
-        "Upload a new SOP (.pdf, .docx, .md, .txt)",
-        type=["pdf", "docx", "md", "txt"],
-        label_visibility="collapsed",
-    )
-    if st.button("Upload & Index", use_container_width=True):
-        if uploaded_file is not None:
-            with st.spinner("Uploading and indexing..."):
-                files = {"file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)}
-                try:
-                    response = _request_with_retry("POST", f"{API_URL}/upload", files=files)
-                    if response.status_code == 200:
-                        data = response.json()
-                        st.success(f"✅ {data.get('chunks_added', 0)} chunks indexed from {uploaded_file.name}")
-                    else:
-                        st.error(f"Upload failed: {response.text}")
-                except Exception as e:
-                    st.error(f"Connection error: {e}")
-        else:
-            st.warning("Select a file first.")
-
-    st.markdown('<hr class="sidebar-divider">', unsafe_allow_html=True)
-
-    # ── SOP Explorer ─────────────────────────────────────────────────────
-    st.markdown("### 📋 Available SOPs")
+def upload_document(file_bytes, filename):
     try:
-        doc_response = _request_with_retry("GET", f"{API_URL}/documents")
-        if doc_response.status_code == 200:
-            documents = doc_response.json()
-            if documents:
-                for doc in documents:
-                    icon = get_file_icon(doc["file_type"])
-                    size = format_bytes(doc["size_bytes"])
-                    st.markdown(
-                        f'<div class="sop-item">'
-                        f'  <span class="sop-icon">{icon}</span>'
-                        f'  <span class="sop-name">{doc["filename"]}</span>'
-                        f'  <span class="sop-size">{size}</span>'
-                        f'</div>',
-                        unsafe_allow_html=True,
-                    )
-            else:
-                st.info("No documents indexed yet.")
-    except Exception:
-        st.caption("⚠️ Could not load document list.")
+        files = {"file": (filename, file_bytes)}
+        r = requests.post(f"{API_URL}/upload", files=files, timeout=60)
+        if r.status_code == 200:
+            return True, r.json().get("message", "Uploaded")
+        return False, f"Error: {r.status_code} - {r.text}"
+    except Exception as e:
+        return False, str(e)
 
-    st.markdown('<hr class="sidebar-divider">', unsafe_allow_html=True)
-
-    # ── Analytics Dashboard ──────────────────────────────────────────────
-    st.markdown("### 📊 Analytics")
+def list_documents():
     try:
-        analytics_resp = _request_with_retry("GET", f"{API_URL}/analytics")
-        if analytics_resp.status_code == 200:
-            stats = analytics_resp.json()
-
-            # Stat cards row
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown(
-                    f'<div class="stat-card">'
-                    f'  <div class="stat-value">{stats["total_queries"]}</div>'
-                    f'  <div class="stat-label">Total Queries</div>'
-                    f'</div>',
-                    unsafe_allow_html=True,
-                )
-            with col2:
-                st.markdown(
-                    f'<div class="stat-card">'
-                    f'  <div class="stat-value">{stats["out_of_scope_pct"]}%</div>'
-                    f'  <div class="stat-label">Out of Scope</div>'
-                    f'</div>',
-                    unsafe_allow_html=True,
-                )
-
-            col3, col4 = st.columns(2)
-            with col3:
-                st.markdown(
-                    f'<div class="stat-card">'
-                    f'  <div class="stat-value">👍 {stats["feedback_up"]}</div>'
-                    f'  <div class="stat-label">Helpful</div>'
-                    f'</div>',
-                    unsafe_allow_html=True,
-                )
-            with col4:
-                st.markdown(
-                    f'<div class="stat-card">'
-                    f'  <div class="stat-value">👎 {stats["feedback_down"]}</div>'
-                    f'  <div class="stat-label">Not Helpful</div>'
-                    f'</div>',
-                    unsafe_allow_html=True,
-                )
-
-            # Top referenced SOPs
-            if stats.get("top_sops"):
-                st.markdown("**Most Referenced SOPs**")
-                for sop_name, count in stats["top_sops"][:5]:
-                    pct = int(count / max(stats["total_queries"], 1) * 100)
-                    st.progress(pct / 100, text=f"{sop_name} ({count})")
-
-            # Confidence distribution
-            conf_dist = stats.get("confidence_distribution", {})
-            if conf_dist:
-                st.markdown("**Confidence Distribution**")
-                for level in ["HIGH", "MEDIUM", "LOW"]:
-                    cnt = conf_dist.get(level, 0)
-                    emoji = {"HIGH": "🟢", "MEDIUM": "🟡", "LOW": "🔴"}[level]
-                    st.caption(f"{emoji} {level}: {cnt}")
-
-            # Recent Searches
-            recent_queries = stats.get("recent_queries", [])
-            if recent_queries:
-                st.markdown('<hr class="sidebar-divider">', unsafe_allow_html=True)
-                st.markdown("**🕒 Recent Searches**")
-                for rq in recent_queries:
-                    emoji = {"HIGH": "🟢", "MEDIUM": "🟡", "LOW": "🔴"}.get(rq.get("confidence", "MEDIUM"), "⚪")
-                    q_text = rq.get("question", "")
-                    st.caption(f"{emoji} {q_text}")
-
-        else:
-            st.caption("Analytics unavailable.")
+        r = requests.get(f"{API_URL}/documents", timeout=5)
+        return r.json() if r.status_code == 200 else []
     except Exception:
-        st.caption("No analytics data yet.")
+        return []
 
 
-# ── Session State ──────────────────────────────────────────────────────────
+# ── State Management ──────────────────────────────────────────────────────
+
+if "current_session_id" not in st.session_state:
+    st.session_state.current_session_id = None
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-if "message_metadata" not in st.session_state:
-    # Parallel list storing confidence, query_id, etc. for each assistant message
-    st.session_state.message_metadata = []
+
+def start_new_chat():
+    st.session_state.current_session_id = None
+    st.session_state.messages = []
+    st.rerun()
+
+def switch_session(session_id: int):
+    if st.session_state.current_session_id != session_id:
+        st.session_state.current_session_id = session_id
+        # Load from backend
+        history = load_session_history(session_id)
+        
+        msgs = []
+        for q in history:
+            msgs.append({"role": "user", "content": q["question"]})
+            if q["answer"]:
+                msgs.append({
+                    "role": "assistant",
+                    "content": q["answer"],
+                    "confidence": q.get("confidence", "LOW"),
+                    "max_relevance_score": q.get("max_relevance_score", 0.0),
+                    "is_out_of_scope": q.get("is_out_of_scope", False),
+                    "sources": q.get("sources", []),
+                    "query_id": q.get("query_id")
+                })
+        st.session_state.messages = msgs
+    st.rerun()
 
 
-# ── Display Chat History ───────────────────────────────────────────────────
+# ── Sidebar: Chat History ─────────────────────────────────────────────────
 
-for i, message in enumerate(st.session_state.messages):
-    with st.chat_message(message["role"]):
-        if message["role"] == "assistant":
-            # Find metadata for this assistant message
-            meta = None
-            meta_idx = 0
-            for j in range(i + 1):
-                if st.session_state.messages[j]["role"] == "assistant":
-                    if meta_idx < len(st.session_state.message_metadata):
-                        meta = st.session_state.message_metadata[meta_idx]
-                    meta_idx += 1
+with st.sidebar:
+    st.markdown('<div class="new-chat-btn">', unsafe_allow_html=True)
+    if st.button("➕ New Chat", use_container_width=True):
+        start_new_chat()
+    st.markdown('</div>', unsafe_allow_html=True)
 
-            # Answer text with confidence badge
-            confidence = meta.get("confidence", "MEDIUM") if meta else "MEDIUM"
-            badge_html = get_confidence_badge(confidence)
+    sessions = get_sessions()
+    
+    if sessions:
+        # Group sessions by local time
+        now = datetime.now()
+        today = now.date()
+        
+        groups = {"Today": [], "Previous 7 Days": [], "Older": []}
+        
+        for s in sessions:
+            try:
+                # Parse timestamp and convert to local timezone
+                dt = dateutil.parser.isoparse(s["timestamp"]).astimezone()
+                diff = (today - dt.date()).days
+                
+                if diff == 0:
+                    groups["Today"].append(s)
+                elif 0 < diff <= 7:
+                    groups["Previous 7 Days"].append(s)
+                else:
+                    groups["Older"].append(s)
+            except Exception:
+                groups["Older"].append(s)
+                
+        # Render groups
+        for group_name, group_sessions in groups.items():
+            if group_sessions:
+                st.markdown(f'<div class="session-group-header">{group_name}</div>', unsafe_allow_html=True)
+                for s in group_sessions:
+                    is_active = (s["id"] == st.session_state.current_session_id)
+                    btn_text = s['title']
+                    if is_active:
+                        btn_text = f"➤ {s['title']}"
+                    
+                    if st.button(btn_text, key=f"sess_{s['id']}", use_container_width=True):
+                        switch_session(s["id"])
+    else:
+        st.caption("No chat history found.")
+        
+    st.markdown("---")
+    
+    with st.expander("📁 Upload Document"):
+        uploaded_file = st.file_uploader("Choose a PDF, TXT, or Markdown file", type=["pdf", "md", "txt"])
+        if st.button("Upload"):
+            if uploaded_file is not None:
+                with st.spinner("Uploading and indexing..."):
+                    success, msg = upload_document(uploaded_file.getvalue(), uploaded_file.name)
+                    if success:
+                        st.success("Uploaded successfully!")
+                    else:
+                        st.error(f"Failed to upload: {msg}")
+            else:
+                st.warning("Please select a file first.")
+
+    with st.expander("📄 Available SOPs"):
+        docs = list_documents()
+        if docs:
+            for doc in docs:
+                st.caption(f"• {doc['filename']}")
+        else:
+            st.caption("No SOPs available.")
+            
+    st.markdown("---")
+    with st.expander("📊 Analytics & Settings"):
+        st.caption("Analytics moved here to keep history clean.")
+        try:
+            stats = requests.get(f"{API_URL}/analytics", timeout=5).json()
+            st.metric("Total Queries", stats.get("total_queries", 0))
+            st.metric("Out of Scope", f"{stats.get('out_of_scope_pct', 0)}%")
+        except:
+            st.caption("Analytics unavailable.")
+
+
+# ── Main Chat Area ────────────────────────────────────────────────────────
+
+# Display chat history
+for idx, msg in enumerate(st.session_state.messages):
+    with st.chat_message(msg["role"]):
+        if msg["role"] == "user":
+            st.write(msg["content"])
+        else:
+            # Assistant message formatting
+            confidence = msg.get("confidence", "MEDIUM")
+            css_class = {"HIGH": "badge-high", "MEDIUM": "badge-medium", "LOW": "badge-low"}.get(confidence, "badge-low")
+            emoji = {"HIGH": "🟢", "MEDIUM": "🟡", "LOW": "🔴"}.get(confidence, "🔴")
+            
             st.markdown(
-                f'{message["content"]} {badge_html}',
-                unsafe_allow_html=True,
+                f'{msg["content"]} <span class="badge {css_class}">{emoji} {confidence}</span>',
+                unsafe_allow_html=True
             )
-
-            # Out-of-scope card with suggested topics
-            if meta and meta.get("is_out_of_scope") and meta.get("suggested_topics"):
-                topics_html = "".join(f"<li>{t}</li>" for t in meta["suggested_topics"])
+            
+            # Out-of-scope topics
+            if msg.get("is_out_of_scope") and msg.get("suggested_topics"):
+                topics_html = "".join(f"<li>{t}</li>" for t in msg["suggested_topics"])
                 st.markdown(
                     f'<div class="oos-card">'
-                    f'  <h4>💡 Try asking about these topics instead:</h4>'
-                    f'  <ul>{topics_html}</ul>'
+                    f'  <strong style="color: #ef4444;">Try asking about:</strong>'
+                    f'  <ul style="margin-top: 4px;">{topics_html}</ul>'
                     f'</div>',
-                    unsafe_allow_html=True,
+                    unsafe_allow_html=True
                 )
-
-            # Sources expander
-            if meta and meta.get("sources"):
+                
+            # Sources
+            if msg.get("sources"):
                 with st.expander("📚 View Sources"):
-                    for source in meta["sources"]:
-                        section = source.get("section", "N/A")
-                        page = source.get("page", "N/A")
-                        st.caption(f"• **{source.get('filename')}** — Section: {section}, Page: {page}")
-
-            # Feedback buttons
-            if meta and meta.get("query_id"):
-                fb_key = f"fb_{meta['query_id']}"
+                    for src in msg["sources"]:
+                        section = src.get("section", "N/A")
+                        st.caption(f"• **{src.get('filename')}** — {section}")
+                        
+            # Feedback
+            if msg.get("query_id"):
+                fb_key = f"fb_{msg['query_id']}"
                 if fb_key not in st.session_state:
-                    col_a, col_b, _ = st.columns([1, 1, 8])
-                    with col_a:
-                        if st.button("👍", key=f"up_{meta['query_id']}"):
-                            send_feedback(
-                                meta.get("question", ""),
-                                message["content"],
-                                "up",
-                                meta["query_id"],
-                            )
-                            st.session_state[fb_key] = "up"
+                    c1, c2, _ = st.columns([1, 1, 10])
+                    with c1:
+                        if st.button("👍", key=f"up_{msg['query_id']}"):
+                            send_feedback("", msg["content"], "up", msg["query_id"])
+                            st.session_state[fb_key] = True
                             st.rerun()
-                    with col_b:
-                        if st.button("👎", key=f"down_{meta['query_id']}"):
-                            send_feedback(
-                                meta.get("question", ""),
-                                message["content"],
-                                "down",
-                                meta["query_id"],
-                            )
-                            st.session_state[fb_key] = "down"
+                    with c2:
+                        if st.button("👎", key=f"down_{msg['query_id']}"):
+                            send_feedback("", msg["content"], "down", msg["query_id"])
+                            st.session_state[fb_key] = True
                             st.rerun()
-                else:
-                    voted = st.session_state[fb_key]
-                    icon = "👍" if voted == "up" else "👎"
-                    st.caption(f"{icon} Feedback recorded — thank you!")
-        else:
-            st.markdown(message["content"])
 
 
-# ── Chat Input ─────────────────────────────────────────────────────────────
+# Empty state
+if not st.session_state.messages:
+    st.markdown(
+        """
+        <div style='text-align: center; margin-top: 100px; color: #909296;'>
+            <h2>AI Knowledge Base Assistant</h2>
+            <p>Ask me anything about the company SOPs and policies.</p>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
 
-if prompt := st.chat_input("Ask a question about company SOPs..."):
-    # Add user message
+
+# ── Chat Input ────────────────────────────────────────────────────────────
+
+if prompt := st.chat_input("Ask a question about SOPs..."):
+    # 1. Add user message to UI
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
-        st.markdown(prompt)
+        st.write(prompt)
 
-    # Generate assistant response
+    # 2. Check if we need to create a session
+    if st.session_state.current_session_id is None:
+        new_id = create_session(prompt)
+        if new_id:
+            st.session_state.current_session_id = new_id
+        else:
+            st.error("Failed to create chat session.")
+            st.stop()
+
+    # 3. Call Ask API
     with st.chat_message("assistant"):
-        # Animated thinking indicator
-        thinking_placeholder = st.empty()
-        thinking_placeholder.markdown(
-            '<span class="thinking-dot"></span>'
-            '<span class="thinking-dot"></span>'
-            '<span class="thinking-dot"></span>'
-            ' Thinking...',
-            unsafe_allow_html=True,
-        )
-
-        try:
-            # Build chat history for conversation memory (last 5 exchanges)
-            history_for_api = []
-            for msg in st.session_state.messages[:-1]:  # exclude current question
-                history_for_api.append({"role": msg["role"], "content": msg["content"]})
-            history_for_api = history_for_api[-10:]  # last 5 pairs
-
-            response = _request_with_retry(
-                "POST",
-                f"{API_URL}/ask",
-                json={"question": prompt, "chat_history": history_for_api},
-            )
-
-            if response.status_code == 200:
-                data = response.json()
-                answer = data.get("answer", "")
-                sources = data.get("sources", [])
-                confidence = data.get("confidence", "MEDIUM")
-                is_oos = data.get("is_out_of_scope", False)
-                suggested = data.get("suggested_topics", [])
-                query_id = data.get("query_id", 0)
-                score = data.get("max_relevance_score", 0)
-
-                # Replace thinking with answer + badge
-                badge_html = get_confidence_badge(confidence)
-                thinking_placeholder.markdown(
-                    f"{answer} {badge_html}",
-                    unsafe_allow_html=True,
-                )
-
-                # Out-of-scope card
-                if is_oos and suggested:
-                    topics_html = "".join(f"<li>{t}</li>" for t in suggested)
-                    st.markdown(
-                        f'<div class="oos-card">'
-                        f'  <h4>💡 Try asking about these topics instead:</h4>'
-                        f'  <ul>{topics_html}</ul>'
-                        f'</div>',
-                        unsafe_allow_html=True,
-                    )
-
-                # Sources
-                if sources:
-                    with st.expander("📚 View Sources"):
-                        for source in sources:
-                            section = source.get("section", "N/A")
-                            page = source.get("page", "N/A")
-                            st.caption(f"• **{source.get('filename')}** — Section: {section}, Page: {page}")
-
-                # Feedback buttons
-                if query_id:
-                    fb_key = f"fb_{query_id}"
-                    col_a, col_b, _ = st.columns([1, 1, 8])
-                    with col_a:
-                        if st.button("👍", key=f"up_{query_id}"):
-                            send_feedback(prompt, answer, "up", query_id)
-                            st.session_state[fb_key] = "up"
-                            st.rerun()
-                    with col_b:
-                        if st.button("👎", key=f"down_{query_id}"):
-                            send_feedback(prompt, answer, "down", query_id)
-                            st.session_state[fb_key] = "down"
-                            st.rerun()
-
-                # Store message + metadata
+        with st.spinner("Thinking..."):
+            result = send_message(st.session_state.current_session_id, prompt)
+            
+            if result:
+                # Add to session state
                 st.session_state.messages.append({
                     "role": "assistant",
-                    "content": answer,
+                    "content": result["answer"],
+                    "confidence": result["confidence"],
+                    "max_relevance_score": result["max_relevance_score"],
+                    "is_out_of_scope": result["is_out_of_scope"],
+                    "sources": result.get("sources", []),
+                    "suggested_topics": result.get("suggested_topics", []),
+                    "query_id": result.get("query_id")
                 })
-                st.session_state.message_metadata.append({
-                    "confidence": confidence,
-                    "is_out_of_scope": is_oos,
-                    "suggested_topics": suggested,
-                    "sources": sources,
-                    "query_id": query_id,
-                    "max_relevance_score": score,
-                    "question": prompt,
-                })
+                st.rerun()
             else:
-                thinking_placeholder.empty()
-                st.error(f"Error: {response.text}")
-        except Exception as e:
-            thinking_placeholder.empty()
-            st.error(f"Failed to connect to backend: {e}")
+                st.error("Error communicating with backend.")

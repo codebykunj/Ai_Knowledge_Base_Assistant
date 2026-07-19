@@ -155,28 +155,25 @@ def format_docs(docs_with_scores):
     return "\n\n".join(formatted)
 
 
-def ask_question(question: str, chat_history: list = None, k: int = 4) -> dict:
+def ask_question(question: str, session_id: int, k: int = 4) -> dict:
     """
-    Given a question (and optional chat history), retrieves the top-k chunks
-    with relevance scores, determines confidence, and returns a structured response.
-
-    Returns dict with keys:
-      - answer: str
-      - sources: list[dict]
-      - confidence: "HIGH" | "MEDIUM" | "LOW"
-      - max_relevance_score: float
-      - is_out_of_scope: bool
-      - suggested_topics: list[str] (populated only when out-of-scope)
-      - query_id: int (from analytics, for feedback linking)
+    Main entry point for answering a question.
+    Handles memory, scoring, out-of-scope detection, and logging.
     """
-    if chat_history is None:
-        chat_history = []
-
     llm = get_llm()
     db = get_chroma_db()
-
+    
     # Step 1: Reformulate question if there's chat history
-    # This ensures retrieval and scoring use the full context, not just "tell me more"
+    from app.analytics import get_session_history
+    raw_history = get_session_history(session_id)
+    chat_history = []
+    
+    # Format history as (user_content, assistant_content) tuples
+    if raw_history and len(raw_history) >= 2:
+        for i in range(0, len(raw_history), 2):
+            if i + 1 < len(raw_history):
+                chat_history.append((raw_history[i]["content"], raw_history[i+1]["content"]))
+    
     search_question = reformulate_question(question, chat_history, llm)
 
     # Step 2: Retrieve with relevance scores (NOT plain retriever)
@@ -240,6 +237,7 @@ def ask_question(question: str, chat_history: list = None, k: int = 4) -> dict:
     # Step 5: Log to analytics
     from app.analytics import log_query
     query_id = log_query(
+        session_id=session_id,
         question=question,
         answer=answer,
         confidence=confidence,
@@ -261,7 +259,9 @@ def ask_question(question: str, chat_history: list = None, k: int = 4) -> dict:
 
 if __name__ == "__main__":
     # Quick sanity check
-    res = ask_question("How many sick days do I get?")
+    from app.analytics import create_session
+    sid = create_session("How many sick days do I get?")
+    res = ask_question("How many sick days do I get?", session_id=sid)
     print(f"Answer: {res['answer']}")
     print(f"Confidence: {res['confidence']} (score: {res['max_relevance_score']})")
     print(f"Out of scope: {res['is_out_of_scope']}")

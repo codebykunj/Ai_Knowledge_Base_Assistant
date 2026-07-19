@@ -1,11 +1,17 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 import os
 import shutil
 import logging
 from app.retriever import ask_question
-from app.analytics import log_feedback, get_analytics_summary
+from app.analytics import (
+    log_feedback, 
+    get_analytics_summary, 
+    create_session, 
+    get_sessions, 
+    get_session_details
+)
 from ingestion.pipeline import ingest_file, DATA_RAW_DIR
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -15,13 +21,17 @@ app = FastAPI(title="KnowledgeBase AI API")
 
 # ── Request / Response Models ──────────────────────────────────────────────
 
-class ChatMessage(BaseModel):
-    role: str  # "user" or "assistant"
-    content: str
+class CreateSessionRequest(BaseModel):
+    first_message: str
+
+class SessionResponse(BaseModel):
+    id: int
+    title: str
+    timestamp: str
 
 class AskRequest(BaseModel):
+    session_id: int
     question: str
-    chat_history: Optional[List[ChatMessage]] = None
 
 class Source(BaseModel):
     filename: str
@@ -55,19 +65,46 @@ class DocumentInfo(BaseModel):
 def health_check():
     return {"status": "ok"}
 
-# ── Ask Endpoint (enhanced) ───────────────────────────────────────────────
+# ── Sessions Endpoints ─────────────────────────────────────────────────────
+
+@app.post("/sessions", response_model=SessionResponse)
+def new_session(request: CreateSessionRequest):
+    try:
+        session_id = create_session(request.first_message)
+        return SessionResponse(
+            id=session_id, 
+            title=request.first_message[:37] + ("..." if len(request.first_message) > 37 else ""),
+            timestamp=""
+        )
+    except Exception as e:
+        logger.error(f"Error creating session: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/sessions", response_model=List[SessionResponse])
+def list_sessions():
+    try:
+        return get_sessions()
+    except Exception as e:
+        logger.error(f"Error getting sessions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/sessions/{session_id}")
+def load_session(session_id: int):
+    try:
+        return get_session_details(session_id)
+    except Exception as e:
+        logger.error(f"Error loading session details: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Ask Endpoint ──────────────────────────────────────────────────────────
 
 @app.post("/ask", response_model=AskResponse)
 def ask(request: AskRequest):
     try:
-        logger.info(f"Received question: {request.question}")
+        logger.info(f"Received question for session {request.session_id}: {request.question}")
 
-        # Convert chat_history from Pydantic models to dicts for the retriever
-        history = []
-        if request.chat_history:
-            history = [{"role": m.role, "content": m.content} for m in request.chat_history]
-
-        result = ask_question(request.question, chat_history=history)
+        result = ask_question(request.question, session_id=request.session_id)
 
         logger.info(
             f"Answered question — confidence={result['confidence']}, "
@@ -101,11 +138,9 @@ def upload_document(file: UploadFile = File(...)):
 
     try:
         logger.info(f"Uploading file: {file.filename}")
-        # Save the file
         with open(file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        # Trigger append-only ingestion for this specific file
         chunks_added = ingest_file(file_path)
 
         logger.info(f"Successfully ingested {file.filename}. Chunks added: {chunks_added}")
@@ -126,7 +161,6 @@ def list_documents():
                 fpath = os.path.join(DATA_RAW_DIR, fname)
                 if os.path.isfile(fpath):
                     ext = os.path.splitext(fname)[1].lower()
-                    # Skip hidden/system files
                     if fname.startswith("."):
                         continue
                     documents.append(DocumentInfo(

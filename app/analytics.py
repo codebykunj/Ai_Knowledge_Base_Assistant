@@ -1,14 +1,8 @@
 """
-Analytics & Feedback storage using SQLite.
+Analytics, Sessions & Feedback storage using SQLite.
 
-This module provides a lightweight but concurrent-safe analytics system for
-tracking user queries, system performance, and answer feedback. SQLite is
-chosen over flat JSON files because it handles concurrent writes safely via
-its built-in locking — important even for demos to avoid silent data corruption.
-
-Known limitation: SQLite write throughput is bounded by disk fsync. This is
-acceptable for a single-user demo but would need a migration to PostgreSQL
-or similar for production multi-user workloads.
+Handles tracking of chat sessions, queries, and feedback.
+Uses WAL mode for safe concurrent access.
 """
 
 import sqlite3
@@ -16,16 +10,16 @@ import os
 import json
 from datetime import datetime, timezone
 from contextlib import contextmanager
+from typing import List, Dict
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "analytics.db")
 
 
 @contextmanager
 def get_db():
-    """Context manager for safe SQLite connections with WAL mode for better
-    concurrent read performance."""
+    """Context manager for safe SQLite connections with WAL mode."""
     conn = sqlite3.connect(DB_PATH, timeout=10)
-    conn.execute("PRAGMA journal_mode=WAL")  # Write-Ahead Logging for concurrency
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -38,18 +32,27 @@ def get_db():
 
 
 def init_db():
-    """Initialize the database schema. Safe to call multiple times (IF NOT EXISTS)."""
+    """Initialize the database schema."""
     with get_db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                timestamp TEXT NOT NULL
+            )
+        """)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS queries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
                 question TEXT NOT NULL,
                 answer TEXT,
                 confidence TEXT,
                 max_relevance_score REAL,
                 is_out_of_scope INTEGER DEFAULT 0,
                 sources TEXT,
-                timestamp TEXT NOT NULL
+                timestamp TEXT NOT NULL,
+                FOREIGN KEY (session_id) REFERENCES sessions(id)
             )
         """)
         conn.execute("""
@@ -66,15 +69,94 @@ def init_db():
         """)
 
 
-def log_query(question: str, answer: str, confidence: str, max_relevance_score: float,
-              is_out_of_scope: bool, sources: list) -> int:
-    """Log a query and return the query ID for feedback linking."""
+def create_session(first_message: str) -> int:
+    """Create a new chat session. The title is truncated to ~40 chars."""
+    title = first_message.strip()
+    if len(title) > 40:
+        title = title[:37] + "..."
+        
     with get_db() as conn:
         cursor = conn.execute(
-            """INSERT INTO queries (question, answer, confidence, max_relevance_score,
+            "INSERT INTO sessions (title, timestamp) VALUES (?, ?)",
+            (title, datetime.now(timezone.utc).isoformat())
+        )
+        return cursor.lastrowid
+
+
+def get_sessions() -> List[Dict]:
+    """Return all chat sessions sorted by newest first."""
+    sessions = []
+    with get_db() as conn:
+        for row in conn.execute("SELECT id, title, timestamp FROM sessions ORDER BY timestamp DESC"):
+            sessions.append({
+                "id": row["id"],
+                "title": row["title"],
+                "timestamp": row["timestamp"]
+            })
+    return sessions
+
+
+def get_session_history(session_id: int) -> List[Dict]:
+    """
+    Get the conversational history for a specific session.
+    Used by the LLM for context (Single Source of Truth).
+    Returns a list of dicts with 'role' and 'content'.
+    """
+    history = []
+    with get_db() as conn:
+        # Get queries for this session in chronological order
+        for row in conn.execute(
+            "SELECT question, answer FROM queries WHERE session_id = ? ORDER BY timestamp ASC",
+            (session_id,)
+        ):
+            history.append({"role": "user", "content": row["question"]})
+            if row["answer"]:
+                history.append({"role": "assistant", "content": row["answer"]})
+    return history
+
+
+def get_session_details(session_id: int) -> List[Dict]:
+    """
+    Get all query details for the UI to reconstruct a session, including
+    metadata like confidence, sources, and query_id (for feedback).
+    """
+    queries = []
+    with get_db() as conn:
+        for row in conn.execute(
+            """SELECT id, question, answer, confidence, max_relevance_score, 
+                      is_out_of_scope, sources, timestamp 
+               FROM queries 
+               WHERE session_id = ? 
+               ORDER BY timestamp ASC""",
+            (session_id,)
+        ):
+            try:
+                sources = json.loads(row["sources"]) if row["sources"] else []
+            except (json.JSONDecodeError, TypeError):
+                sources = []
+                
+            queries.append({
+                "query_id": row["id"],
+                "question": row["question"],
+                "answer": row["answer"],
+                "confidence": row["confidence"],
+                "max_relevance_score": row["max_relevance_score"],
+                "is_out_of_scope": bool(row["is_out_of_scope"]),
+                "sources": sources,
+                "timestamp": row["timestamp"]
+            })
+    return queries
+
+
+def log_query(session_id: int, question: str, answer: str, confidence: str, 
+              max_relevance_score: float, is_out_of_scope: bool, sources: list) -> int:
+    """Log a query tied to a session and return the query ID for feedback."""
+    with get_db() as conn:
+        cursor = conn.execute(
+            """INSERT INTO queries (session_id, question, answer, confidence, max_relevance_score,
                is_out_of_scope, sources, timestamp)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (question, answer, confidence, max_relevance_score,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (session_id, question, answer, confidence, max_relevance_score,
              1 if is_out_of_scope else 0, json.dumps(sources),
              datetime.now(timezone.utc).isoformat())
         )
@@ -117,7 +199,7 @@ def get_analytics_summary() -> dict:
         ).fetchone()
         avg_score = round(avg_score_row["avg_score"], 3) if avg_score_row["avg_score"] else 0
 
-        # Most referenced SOPs (parse sources JSON)
+        # Most referenced SOPs
         sop_counts = {}
         for row in conn.execute("SELECT sources FROM queries").fetchall():
             try:
@@ -128,7 +210,6 @@ def get_analytics_summary() -> dict:
             except (json.JSONDecodeError, TypeError):
                 continue
 
-        # Sort SOPs by count descending
         top_sops = sorted(sop_counts.items(), key=lambda x: x[1], reverse=True)[:10]
 
         # Feedback summary
@@ -139,18 +220,6 @@ def get_analytics_summary() -> dict:
             "SELECT COUNT(*) as cnt FROM feedback WHERE rating = 'down'"
         ).fetchone()["cnt"]
 
-        # Recent queries (last 10)
-        recent = []
-        for row in conn.execute(
-            "SELECT question, confidence, is_out_of_scope, timestamp FROM queries ORDER BY id DESC LIMIT 10"
-        ).fetchall():
-            recent.append({
-                "question": row["question"],
-                "confidence": row["confidence"],
-                "is_out_of_scope": bool(row["is_out_of_scope"]),
-                "timestamp": row["timestamp"]
-            })
-
         return {
             "total_queries": total,
             "out_of_scope_count": oos,
@@ -160,7 +229,6 @@ def get_analytics_summary() -> dict:
             "top_sops": top_sops,
             "feedback_up": feedback_up,
             "feedback_down": feedback_down,
-            "recent_queries": recent
         }
 
 
