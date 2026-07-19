@@ -1,0 +1,26 @@
+services:
+  backend:
+    build: .
+    container_name: kb_backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/workspace/data
+    env_file:
+      - .env
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+    
+  frontend:
+    build: .
+    container_name: kb_frontend
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/workspace/data
+    env_file:
+      - .env
+    command: streamlit run frontend/app.py --server.address 0.0.0.0
+    environment:
+      - API_URL=http://backend:8000
+    depends_on:
+      - backend

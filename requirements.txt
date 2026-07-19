@@ -7,6 +7,8 @@ langchain
 langchain-community
 langchain-openai
 langchain-chroma
+langchain-huggingface
+langchain-text-splitters
 openai
 pypdf
 python-docx
