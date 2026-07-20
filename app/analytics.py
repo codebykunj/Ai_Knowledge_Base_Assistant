@@ -231,6 +231,15 @@ def get_analytics_summary() -> dict:
             "feedback_down": feedback_down,
         }
 
+def delete_session(session_id: int):
+    """Delete a session and all its associated queries and feedback."""
+    with get_db() as conn:
+        # SQLite with PRAGMA foreign_keys = ON would auto-cascade if configured,
+        # but to be safe and explicit we delete bottom-up.
+        conn.execute("DELETE FROM feedback WHERE query_id IN (SELECT id FROM queries WHERE session_id = ?)", (session_id,))
+        conn.execute("DELETE FROM queries WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+
 
 # Initialize DB on module import
 init_db()

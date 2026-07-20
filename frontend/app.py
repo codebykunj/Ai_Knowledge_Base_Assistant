@@ -110,6 +110,20 @@ st.markdown("""
         background-color: #4338ca !important;
     }
     
+    /* Popover (Three dots menu) */
+    [data-testid="stPopover"] > button {
+        background-color: transparent !important;
+        border: none !important;
+        text-align: center !important;
+        padding: 8px 0px !important;
+        color: #909296 !important;
+        font-weight: bold;
+    }
+    [data-testid="stPopover"] > button:hover {
+        background-color: #373a40 !important;
+        color: #e2e8f0 !important;
+    }
+    
     /* ── Custom HTML Session Items ── */
     .session-group-header {
         font-size: 0.75rem;
@@ -179,6 +193,12 @@ def send_feedback(question: str, answer: str, rating: str, query_id: int):
     except:
         pass
 
+def delete_session_api(session_id: int):
+    try:
+        requests.delete(f"{API_URL}/sessions/{session_id}", timeout=5)
+    except:
+        pass
+
 def upload_document(file_bytes, filename):
     try:
         files = {"file": (filename, file_bytes)}
@@ -233,6 +253,13 @@ def switch_session(session_id: int):
         st.session_state.messages = msgs
     st.rerun()
 
+def delete_session(session_id: int):
+    delete_session_api(session_id)
+    if st.session_state.current_session_id == session_id:
+        start_new_chat()
+    else:
+        st.rerun()
+
 
 # ── Sidebar: Chat History ─────────────────────────────────────────────────
 
@@ -276,8 +303,14 @@ with st.sidebar:
                     if is_active:
                         btn_text = f"➤ {s['title']}"
                     
-                    if st.button(btn_text, key=f"sess_{s['id']}", use_container_width=True):
-                        switch_session(s["id"])
+                    col1, col2 = st.columns([5, 1])
+                    with col1:
+                        if st.button(btn_text, key=f"sess_{s['id']}", use_container_width=True):
+                            switch_session(s["id"])
+                    with col2:
+                        with st.popover("⋮", use_container_width=True):
+                            if st.button("🗑️ Delete", key=f"del_{s['id']}", use_container_width=True):
+                                delete_session(s["id"])
     else:
         st.caption("No chat history found.")
         

@@ -165,14 +165,7 @@ def ask_question(question: str, session_id: int, k: int = 4) -> dict:
     
     # Step 1: Reformulate question if there's chat history
     from app.analytics import get_session_history
-    raw_history = get_session_history(session_id)
-    chat_history = []
-    
-    # Format history as (user_content, assistant_content) tuples
-    if raw_history and len(raw_history) >= 2:
-        for i in range(0, len(raw_history), 2):
-            if i + 1 < len(raw_history):
-                chat_history.append((raw_history[i]["content"], raw_history[i+1]["content"]))
+    chat_history = get_session_history(session_id)
     
     search_question = reformulate_question(question, chat_history, llm)
 

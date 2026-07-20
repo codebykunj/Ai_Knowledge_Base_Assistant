@@ -10,7 +10,8 @@ from app.analytics import (
     get_analytics_summary, 
     create_session, 
     get_sessions, 
-    get_session_details
+    get_session_details,
+    delete_session
 )
 from ingestion.pipeline import ingest_file, DATA_RAW_DIR
 
@@ -94,6 +95,15 @@ def load_session(session_id: int):
         return get_session_details(session_id)
     except Exception as e:
         logger.error(f"Error loading session details: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/sessions/{session_id}")
+def remove_session(session_id: int):
+    try:
+        delete_session(session_id)
+        return {"message": "Session deleted successfully"}
+    except Exception as e:
+        logger.error(f"Error deleting session: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
